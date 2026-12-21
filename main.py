@@ -1,9 +1,10 @@
 import gc
+import io
 import os
 import random
 import requests
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from concurrent.futures import ThreadPoolExecutor
 
 # استيرادات MoviePy 2.x
@@ -13,10 +14,11 @@ import moviepy.video.fx as vfx
 # --- الإعدادات المُعدّلة لزيادة الانتشار ---
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+PEXELS_API_KEY = os.getenv("PEXELS_API_KEY")
 HISTORY_FILE = "history.txt"
 
-# 1. تقليل المدة إلى 25-30 ثانية لرفع معدل إكمال المشاهدة (Watch Time)
-EXACT_DURATION = 25.0  
+# 1. تقليل المدة إلى 15 ثانية لرفع معدل إكمال المشاهدة (Watch Time)
+EXACT_DURATION = 15.0
 TIKTOK_USERNAME = "@a.m_4.4"
 
 RECITERS = [
@@ -55,9 +57,54 @@ def get_font():
             return None
     return font_path
 
+# خلفية طبيعية حقيقية من Pexels (مجاني) — بترجع None لو المفتاح مش موجود أو الطلب فشل
+def fetch_nature_background(width=720, height=1280):
+    if not PEXELS_API_KEY:
+        return None
+    try:
+        res = requests.get(
+            "https://api.pexels.com/v1/search",
+            headers={"Authorization": PEXELS_API_KEY},
+            params={
+                "query": random.choice(["nature", "sky clouds", "green trees", "mountain landscape", "sunset sea"]),
+                "orientation": "portrait",
+                "per_page": 20,
+            },
+            timeout=15,
+        )
+        if res.status_code != 200:
+            return None
+        photos = res.json().get("photos") or []
+        random.shuffle(photos)
+        fallback = None
+        for photo in photos[:10]:
+            for key in ("original", "large2x", "portrait"):
+                url = (photo.get("src") or {}).get(key)
+                if not url:
+                    continue
+                try:
+                    img = Image.open(io.BytesIO(requests.get(url, timeout=20).content)).convert("RGB")
+                except Exception:
+                    continue
+                if img.width >= 1080 and img.height >= 1920:
+                    return np.array(ImageOps.fit(img, (width, height), method=Image.LANCZOS))
+                if fallback is None:
+                    fallback = img
+                break
+        if fallback is not None:
+            return np.array(ImageOps.fit(fallback, (width, height), method=Image.LANCZOS))
+    except Exception:
+        pass
+    return None
+
 # تصميم الخلفية مع إضافة عبارة تحفيزية للـ Interaction
-def create_static_info_image(surah_name, reciter_name, font_path, width=720, height=1280):
-    img = Image.new("RGB", (width, height), color=(10, 10, 12)) 
+def create_static_info_image(surah_name, reciter_name, font_path, width=720, height=1280, base_image=None):
+    if base_image is not None:
+        img = Image.fromarray(base_image).convert("RGB")
+        # تعتيم خفيف فوق الصورة عشان النص العربي يفضل واضح
+        img = Image.blend(img, Image.new("RGB", (width, height), (0, 0, 0)), 0.5)
+    else:
+        img = Image.new("RGB", (width, height), color=(10, 10, 12))
     draw = ImageDraw.Draw(img)
 
     try:
@@ -285,7 +332,9 @@ def generate_video():
 
     full_audio = concatenate_audioclips(audio_clips).subclipped(0, EXACT_DURATION)
 
-    static_info_img = create_static_info_image(surah_name, reciter_name, font_path)
+    nature_img = fetch_nature_background()
+    print("🖼️ خلفية طبيعية من Pexels" if nature_img is not None else "🖼️ خلفية ثابتة (Pexels مش متاح)")
+    static_info_img = create_static_info_image(surah_name, reciter_name, font_path, base_image=nature_img)
     background_clip = ImageClip(static_info_img).with_duration(EXACT_DURATION)
 
     concat_texts = concatenate_videoclips(text_clips, method="compose").subclipped(0, EXACT_DURATION)
@@ -305,6 +354,8 @@ def generate_video():
         threads=4,
         logger=None
     )
+
+    print(f"🎬 المدة: {final_video.duration:.1f}s | الحجم: {os.path.getsize(output_path) / 1024 / 1024:.1f} MB")
 
     final_video.close()
     full_audio.close()
