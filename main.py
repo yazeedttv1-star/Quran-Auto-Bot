@@ -319,6 +319,8 @@ def fetch_quran_data():
                 selected = ayahs[start:start + 3]
 
             save_history(str(surah))
+            print(f"📖 السورة: {res['data']['name']} ({surah}) | القارئ: {reciter['name']} | "
+                  f"الآيات: {[a.get('numberInSurah') for a in selected]}")
             return selected, res["data"]["name"], reciter["name"]
         except Exception:
             continue
@@ -435,7 +437,6 @@ def generate_video():
         accumulated_time += clip.duration
 
     print(f"🪝 الهوك: {hook_text}")
-    print("📖 الآيات: " + ", ".join(str(a.get("numberInSurah", "?")) for a, _ in chosen))
 
     full_audio = concatenate_audioclips(audio_clips)
 
