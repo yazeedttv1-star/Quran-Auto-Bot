@@ -45,7 +45,7 @@ RECITERS = [
     {"name": "الشيخ عبد الباسط عبد الصمد", "id": "ar.abdulbasitmurattal"},
 ]
 
-# السور المسموح بيها بس (من الضحى 93 لحد الناس 114)
+# السور دي بتنزل كاملة بدل 3 آيات (من الضحى 93 لحد الناس 114)
 SURAHS = list(range(93, 115))
 
 def load_history():
@@ -292,28 +292,36 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
     return np.array(img)
 
 def fetch_quran_data():
-    # نلف على السور المسموح بيها كلها قبل أي تكرار
     used = set(load_history())
-    available = [s for s in SURAHS if str(s) not in used] or list(SURAHS)
-    random.shuffle(available)
 
-    for surah in available:
-        for _ in range(3):
-            # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
-            reciter = random.choice(RECITERS)
-            try:
-                url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
-                res = requests.get(url, timeout=10).json()
-                ayahs = res["data"]["ayahs"]
+    for _ in range(30):
+        surah = random.randint(1, 114)
+        if str(surah) in used:
+            continue
 
-                # القارئ ده مفيش له صوت آية بآية على alquran.cloud: نجرب قارئ تاني
-                if not any(ayah.get("audio") for ayah in ayahs):
-                    continue
+        # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
+        reciter = random.choice(RECITERS)
+        try:
+            url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
+            res = requests.get(url, timeout=10).json()
+            ayahs = res["data"]["ayahs"]
 
-                save_history(str(surah))
-                return ayahs, res["data"]["name"], reciter["name"]
-            except Exception:
+            # القارئ ده مفيش له صوت آية بآية على alquran.cloud: نجرب قارئ تاني
+            if not any(ayah.get("audio") for ayah in ayahs):
                 continue
+
+            if surah in SURAHS:
+                # السورة من السور القصيرة: ننزل السورة كلها من أولها لآخرها
+                selected = ayahs
+            else:
+                # أي سورة تانية: 3 آيات متتالية من مكان عشوائي
+                start = random.randint(0, max(0, len(ayahs) - 3))
+                selected = ayahs[start:start + 3]
+
+            save_history(str(surah))
+            return selected, res["data"]["name"], reciter["name"]
+        except Exception:
+            continue
 
     fallback_ayahs = [
         {"text": "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", "audio": "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3"},
@@ -409,14 +417,8 @@ def generate_video():
     hook_text = HOOKS[datetime.now().timetuple().tm_yday % len(HOOKS)]
     hook_font_path = get_hook_font() or font_path
 
-    # نمط المقطع: السورة كاملة، أو 3 آيات متتالية من نفس السورة
-    if len(downloaded) < 4 or random.random() < 0.5:
-        chosen = [(ayah, clip) for ayah, file_path, clip in downloaded]
-        print("🧩 النمط: السورة كاملة")
-    else:
-        start_at = random.randint(0, len(downloaded) - 3)
-        chosen = [(ayah, clip) for ayah, file_path, clip in downloaded[start_at:start_at + 3]]
-        print(f"🧩 النمط: 3 آيات متتالية من الآية {start_at + 1}")
+    # المقطع اللي اتحدد في fetch_quran_data: سورة كاملة أو 3 آيات متتالية
+    chosen = [(ayah, clip) for ayah, file_path, clip in downloaded]
 
     for ayah, clip in chosen:
         # نص الآية يظهر بمدة صوت نفس الآية بالظبط
