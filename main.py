@@ -19,7 +19,6 @@ PEXELS_API_KEY = os.getenv("PEXELS_API_KEY")
 HISTORY_FILE = "history.txt"
 
 # 1. مدة الفيديو = مدة التلاوة بالظبط، من غير قطع في نص آية
-MAX_DURATION = 45.0   # أقصى مدة للمقطع، لو أطول نختار مقطع أقصر
 HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
 
 # هوكات قصيرة بتتبدل كل يوم، من غير أي وعد أو معلومة دينية
@@ -45,6 +44,9 @@ RECITERS = [
     {"name": "الشيخ ماهر المعيقلي", "id": "ar.mahermuaiqly"},
     {"name": "الشيخ عبد الباسط عبد الصمد", "id": "ar.abdulbasitmurattal"},
 ]
+
+# السور المسموح بيها بس (من الضحى 93 لحد الناس 114)
+SURAHS = list(range(93, 115))
 
 def load_history():
     if os.path.exists(HISTORY_FILE):
@@ -151,13 +153,6 @@ def wrap_ayah_lines(text, font, width, draw, max_width):
     if current_line:
         lines.append(" ".join(current_line))
     return lines
-
-# هل الآية تدخل في سطرين بحجم مقروء؟
-def fits_two_lines(text, font_path, width=720, size=44):
-    img = Image.new("RGBA", (width, 200), color=(0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    font = _load_font(font_path, size)
-    return len(wrap_ayah_lines(text, font, width, draw, width - 110)) <= 2
 
 # تعتيم متدرج تحت منطقة النص بس، وأقوى لو الخلفية فاتحة
 def apply_text_scrim(img, band_top, band_bottom):
@@ -277,6 +272,12 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
 
     font_ayah, size, lines = chosen
     line_height = int(size * 1.85)
+    max_text_height = height - 560
+    while len(lines) * line_height > max_text_height and size > 24:
+        size -= 2
+        font_ayah = _load_font(font_path, size)
+        line_height = int(size * 1.85)
+        lines = wrap_ayah_lines(text_segment, font_ayah, width, draw, max_width)
     y_start = int(height * 0.52) - (len(lines) * line_height) // 2
 
     for line in lines:
@@ -291,30 +292,28 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
     return np.array(img)
 
 def fetch_quran_data():
-    history = load_history()
+    # نلف على السور المسموح بيها كلها قبل أي تكرار
+    used = set(load_history())
+    available = [s for s in SURAHS if str(s) not in used] or list(SURAHS)
+    random.shuffle(available)
 
-    for _ in range(30):
-        # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
-        reciter = random.choice(RECITERS)
-        surah = random.randint(1, 114)
-        try:
-            url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
-            res = requests.get(url, timeout=5).json()
-            ayahs = res["data"]["ayahs"]
+    for surah in available:
+        for _ in range(3):
+            # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
+            reciter = random.choice(RECITERS)
+            try:
+                url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
+                res = requests.get(url, timeout=10).json()
+                ayahs = res["data"]["ayahs"]
 
-            # القارئ ده مفيش له صوت آية بآية على alquran.cloud: نجرب قارئ تاني
-            if not any(ayah.get("audio") for ayah in ayahs):
+                # القارئ ده مفيش له صوت آية بآية على alquran.cloud: نجرب قارئ تاني
+                if not any(ayah.get("audio") for ayah in ayahs):
+                    continue
+
+                save_history(str(surah))
+                return ayahs, res["data"]["name"], reciter["name"]
+            except Exception:
                 continue
-
-            start = random.randint(0, max(0, len(ayahs) - 3))
-            selected = ayahs[start:]
-            entry = f"{surah}_{start}_{reciter['id']}"
-
-            if entry not in history:
-                save_history(entry)
-                return selected, res["data"]["name"], reciter["name"]
-        except Exception:
-            continue
 
     fallback_ayahs = [
         {"text": "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", "audio": "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3"},
@@ -368,7 +367,7 @@ def build_batch():
                     downloaded.append((ayah, file_path, clip))
                     current_duration += clip.duration
 
-                    if current_duration >= MAX_DURATION or len(downloaded) >= 8:
+                    if len(downloaded) >= 30:
                         break
                 except Exception:
                     success = False
@@ -410,29 +409,14 @@ def generate_video():
     hook_text = HOOKS[datetime.now().timetuple().tm_yday % len(HOOKS)]
     hook_font_path = get_hook_font() or font_path
 
-    # مقطع متصل من السورة: آية أو أكتر ورا بعض، لحد 45 ثانية، وكل آية تدخل في سطرين
-    chosen = []
-    for i in range(len(downloaded)):
-        start_ayah, start_file, start_clip = downloaded[i]
-        if start_clip.duration > MAX_DURATION or not fits_two_lines(start_ayah['text'], font_path):
-            continue
-
-        run = []
-        total = 0.0
-        for next_ayah, next_file, next_clip in downloaded[i:]:
-            if total + next_clip.duration > MAX_DURATION:
-                break
-            if not fits_two_lines(next_ayah['text'], font_path):
-                break
-            run.append((next_ayah, next_clip))
-            total += next_clip.duration
-        chosen = run
-        break
-
-    if not chosen:
-        # مفيش مقطع مناسب: نقفل على أقصر آية كاملة
-        ayah, file_path, clip = min(downloaded, key=lambda item: item[2].duration)
-        chosen.append((ayah, clip))
+    # نمط المقطع: السورة كاملة، أو 3 آيات متتالية من نفس السورة
+    if len(downloaded) < 4 or random.random() < 0.5:
+        chosen = [(ayah, clip) for ayah, file_path, clip in downloaded]
+        print("🧩 النمط: السورة كاملة")
+    else:
+        start_at = random.randint(0, len(downloaded) - 3)
+        chosen = [(ayah, clip) for ayah, file_path, clip in downloaded[start_at:start_at + 3]]
+        print(f"🧩 النمط: 3 آيات متتالية من الآية {start_at + 1}")
 
     for ayah, clip in chosen:
         # نص الآية يظهر بمدة صوت نفس الآية بالظبط
