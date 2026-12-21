@@ -142,6 +142,22 @@ def clean_surah_name(name):
         return name.split(" ", 1)[1].strip()
     return name
 
+# خط أسماء السورة والقارئ: Amiri Bold (بيظبط التشكيل أحسن من Tajawal)
+def get_info_font():
+    font_path = "Amiri-Bold.ttf"
+    if not os.path.exists(font_path):
+        try:
+            url = "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Bold.ttf"
+            r = requests.get(url, timeout=15)
+            if r.status_code == 200 and len(r.content) > 10000:
+                with open(font_path, "wb") as f:
+                    f.write(r.content)
+            else:
+                return None
+        except Exception:
+            return None
+    return font_path
+
 def _load_font(font_path, size):
     try:
         return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
@@ -214,7 +230,7 @@ def create_hook_image(hook_text, hook_font_path, width=720, height=1280):
     return np.array(img)
 
 # تصميم الخلفية مع إضافة عبارة تحفيزية للـ Interaction
-def create_static_info_image(surah_name, reciter_name, font_path, width=720, height=1280, base_image=None):
+def create_static_info_image(surah_name, reciter_name, font_path, width=720, height=1280, base_image=None, info_font_path=None):
     if base_image is not None:
         img = Image.fromarray(base_image).convert("RGB")
         # تعتيم متدرج تحت منطقة النص بس عشان المنظر يفضل باين
@@ -224,7 +240,8 @@ def create_static_info_image(surah_name, reciter_name, font_path, width=720, hei
     draw = ImageDraw.Draw(img)
 
     try:
-        font_sub = ImageFont.truetype(font_path, 26) if font_path else ImageFont.load_default()
+        # سطر السورة والقارئ بخط أوضح (Tajawal Bold) عشان الأسماء تبان صح
+        font_sub = _load_font(info_font_path or font_path, 30)
         font_user = ImageFont.truetype(font_path, 22) if font_path else ImageFont.load_default()
         font_cta = ImageFont.truetype(font_path, 20) if font_path else ImageFont.load_default()
     except Exception:
@@ -453,7 +470,9 @@ def generate_video():
 
     nature_img = fetch_nature_background()
     print("🖼️ خلفية طبيعية من Pexels" if nature_img is not None else "🖼️ خلفية ثابتة (Pexels مش متاح)")
-    static_info_img = create_static_info_image(surah_name, reciter_name, font_path, base_image=nature_img)
+    info_font_path = get_info_font() or hook_font_path
+    static_info_img = create_static_info_image(surah_name, reciter_name, font_path, base_image=nature_img,
+                                               info_font_path=info_font_path)
     background_clip = ImageClip(static_info_img).with_duration(accumulated_time)
 
     concat_texts = concatenate_videoclips(text_clips, method="compose")
