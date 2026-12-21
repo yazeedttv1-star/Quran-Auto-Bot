@@ -132,6 +132,16 @@ def get_hook_font():
             return None
     return font_path
 
+# اسم السورة من الـAPI بييجي «سُورَةُ ...» فبنشيل الكلمة عشان متتكررش
+def clean_surah_name(name):
+    name = (name or "").strip()
+    first_word = name.split(" ")[0]
+    bare = "".join(ch for ch in first_word
+                   if not ("\u064b" <= ch <= "\u065f" or ch == "\u0670" or "\u06d6" <= ch <= "\u06ed"))
+    if bare == "سورة" and " " in name:
+        return name.split(" ", 1)[1].strip()
+    return name
+
 def _load_font(font_path, size):
     try:
         return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
@@ -411,6 +421,7 @@ def generate_tiktok_script(surah_name, reciter_name):
 def generate_video():
     font_path = get_font()
     downloaded, surah_name, reciter_name = build_batch()
+    surah_name = clean_surah_name(surah_name)
 
     audio_clips = []
     text_clips = []
@@ -480,6 +491,7 @@ def generate_video():
     gc.collect()
 
     caption = generate_tiktok_script(surah_name, reciter_name)
+    print("📝 الكابشن: " + caption.replace("\n", " | "))
 
     return output_path, caption
 
