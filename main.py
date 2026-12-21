@@ -292,9 +292,10 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
 
 def fetch_quran_data():
     history = load_history()
-    reciter = random.choice(RECITERS)
 
     for _ in range(30):
+        # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
+        reciter = random.choice(RECITERS)
         surah = random.randint(1, 114)
         try:
             url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
