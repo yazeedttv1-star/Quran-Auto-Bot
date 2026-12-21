@@ -2,7 +2,8 @@ name: Daily Quran Video Bot
 
 on:
   schedule:
-    - cron: '0 2 * * *' 
+    - cron: '0 4 * * *'    # 06:00 القاهرة
+    - cron: '0 18 * * *'   # 20:00 القاهرة
   workflow_dispatch:
 
 jobs:
