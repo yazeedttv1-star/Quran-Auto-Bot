@@ -519,22 +519,23 @@ def send_to_telegram(video_path, caption):
         if os.path.exists(video_path) and os.path.getsize(video_path) > 0:
             url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendVideo"
             with open(video_path, "rb") as video_file:
-                requests.post(
+                res = requests.post(
                     url,
                     files={"video": video_file},
                     data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption},
                     timeout=120,
                 )
+            try:
+                ok = res.json().get("ok")
+            except Exception:
+                ok = None
+            print(f"📤 تيليجرام: {'تم الإرسال' if ok else 'فشل'} ({res.status_code})")
 
 if __name__ == "__main__":
     try:
         print("🚀 بدء إنشاء فيديو متوافق ومحسّن للانتشار على تيك توك...")
         output_video, caption_text = generate_video()
         print(f"✅ تم الإنشاء والتصدير بنجاح: {output_video}")
-        # الإرسال على تيليجرام في الرنات المجدولة بس
-        if os.getenv("GITHUB_EVENT_NAME", "schedule") == "schedule":
-            send_to_telegram(output_video, caption_text)
-        else:
-            print("ℹ️ رن تحقق (مش مجدول): الفيديو مش بيتبعت على تيليجرام، بيتحفظ كـartifact.")
+        send_to_telegram(output_video, caption_text)
     except Exception as err:
         print(f"❌ حدث خطأ أثناء التشغيل: {err}")
