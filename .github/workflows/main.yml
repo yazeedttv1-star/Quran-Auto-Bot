@@ -43,3 +43,11 @@ jobs:
         TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       run: python main.py
+
+    - name: Upload Video (verification runs)
+      if: github.event_name != 'schedule'
+      uses: actions/upload-artifact@v4
+      with:
+        name: quran-video
+        path: quran_video.mp4
+        retention-days: 7
