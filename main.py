@@ -6,6 +6,7 @@ import requests
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 # استيرادات MoviePy 2.x
 from moviepy import AudioFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips, concatenate_audioclips
@@ -17,8 +18,21 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY")
 HISTORY_FILE = "history.txt"
 
-# 1. تقليل المدة إلى 15 ثانية لرفع معدل إكمال المشاهدة (Watch Time)
-EXACT_DURATION = 15.0
+# 1. مدة الفيديو = مدة التلاوة بالظبط، من غير قطع في نص آية
+MAX_DURATION = 45.0   # أقصى مدة للمقطع، لو أطول نختار مقطع أقصر
+HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
+
+# هوكات قصيرة بتتبدل كل يوم، من غير أي وعد أو معلومة دينية
+HOOKS = [
+    "لو حاسس إنك مش قادر، الآية دي ليك",
+    "آية تريح قلبك لو تعبان",
+    "قبل ما تنام، اسمع الآية دي",
+    "خد نفس عميق واسمع الآية دي",
+    "الآية دي جت في وقتها",
+    "اقراها مرة كمان، هتحس بيها",
+    "استنى ثانيتين بس واسمع",
+    "حاجة صغيرة هتفرق في يومك",
+]
 TIKTOK_USERNAME = "@a.m_4.4"
 
 RECITERS = [
@@ -27,6 +41,9 @@ RECITERS = [
     {"name": "الشيخ محمود خليل الحصري", "id": "ar.husary"},
     {"name": "الشيخ حسن صالح", "id": "ar.hassansaleh"},
     {"name": "الشيخ محمود علي البنا", "id": "ar.mahmoudalibanna"},
+    {"name": "الشيخ مشاري العفاسي", "id": "ar.alafasy"},
+    {"name": "الشيخ ماهر المعيقلي", "id": "ar.mahermuaiqly"},
+    {"name": "الشيخ عبد الباسط عبد الصمد", "id": "ar.abdulbasitmurattal"},
 ]
 
 def load_history():
@@ -97,12 +114,106 @@ def fetch_nature_background(width=720, height=1280):
         pass
     return None
 
+# خط الهوك: أوضح وأتقل من خط الآية
+def get_hook_font():
+    font_path = "Tajawal-Bold.ttf"
+    if not os.path.exists(font_path):
+        try:
+            url = "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Bold.ttf"
+            r = requests.get(url, timeout=15)
+            if r.status_code == 200 and len(r.content) > 10000:
+                with open(font_path, "wb") as f:
+                    f.write(r.content)
+            else:
+                return None
+        except Exception:
+            return None
+    return font_path
+
+def _load_font(font_path, size):
+    try:
+        return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+    except Exception:
+        return ImageFont.load_default()
+
+# تقسيم النص لسطور من غير ما يتكسر في نص كلمة
+def wrap_ayah_lines(text, font, width, draw, max_width):
+    lines = []
+    current_line = []
+    for word in text.split():
+        test_line = " ".join(current_line + [word])
+        bbox = draw.textbbox((0, 0), test_line, font=font, direction="rtl", language="ar")
+        if (bbox[2] - bbox[0]) < max_width or not current_line:
+            current_line.append(word)
+        else:
+            lines.append(" ".join(current_line))
+            current_line = [word]
+    if current_line:
+        lines.append(" ".join(current_line))
+    return lines
+
+# هل الآية تدخل في سطرين بحجم مقروء؟
+def fits_two_lines(text, font_path, width=720, size=44):
+    img = Image.new("RGBA", (width, 200), color=(0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    font = _load_font(font_path, size)
+    return len(wrap_ayah_lines(text, font, width, draw, width - 110)) <= 2
+
+# تعتيم متدرج تحت منطقة النص بس، وأقوى لو الخلفية فاتحة
+def apply_text_scrim(img, band_top, band_bottom):
+    width, height = img.size
+    gray = np.array(img.convert("L"), dtype=np.float32)
+    region = gray[band_top:band_bottom, :]
+    lum = float(region.mean()) if region.size else 128.0
+    if lum >= 165:
+        peak = 0.58
+    elif lum >= 120:
+        peak = 0.44
+    else:
+        peak = 0.28
+
+    ys = np.arange(height, dtype=np.float32)
+    center = (band_top + band_bottom) / 2.0
+    sigma = max((band_bottom - band_top) / 2.0, 1.0)
+    alpha = (peak * np.exp(-0.5 * ((ys - center) / sigma) ** 2)).reshape(height, 1, 1)
+
+    arr = np.array(img, dtype=np.float32)
+    out = arr * (1.0 - alpha)
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8))
+
+# سطر الهوك: أكبر عنصر في أول ثانيتين
+def create_hook_image(hook_text, hook_font_path, width=720, height=1280):
+    img = Image.new("RGBA", (width, height), color=(0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    size = 58
+    max_width = width - 90
+    font = _load_font(hook_font_path, size)
+    lines = wrap_ayah_lines(hook_text, font, width, draw, max_width)
+    while len(lines) > 2 and size > 38:
+        size -= 4
+        font = _load_font(hook_font_path, size)
+        lines = wrap_ayah_lines(hook_text, font, width, draw, max_width)
+
+    line_height = int(size * 1.5)
+    y = int(height * 0.30) - (len(lines) * line_height) // 2
+
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font, direction="rtl", language="ar")
+        w = bbox[2] - bbox[0]
+        x = (width - w) // 2
+        draw.text((x, y), line, fill=(255, 255, 255, 255), font=font, direction="rtl", language="ar",
+                  stroke_width=5, stroke_fill=(0, 0, 0, 205))
+        y += line_height
+
+    return np.array(img)
+
 # تصميم الخلفية مع إضافة عبارة تحفيزية للـ Interaction
 def create_static_info_image(surah_name, reciter_name, font_path, width=720, height=1280, base_image=None):
     if base_image is not None:
         img = Image.fromarray(base_image).convert("RGB")
-        # تعتيم خفيف فوق الصورة عشان النص العربي يفضل واضح
-        img = Image.blend(img, Image.new("RGB", (width, height), (0, 0, 0)), 0.5)
+        # تعتيم متدرج تحت منطقة النص بس عشان المنظر يفضل باين
+        img = apply_text_scrim(img, 430, 930)
     else:
         img = Image.new("RGB", (width, height), color=(10, 10, 12))
     draw = ImageDraw.Draw(img)
@@ -144,53 +255,40 @@ def create_static_info_image(surah_name, reciter_name, font_path, width=720, hei
     draw.text((x_info, y_position), info_text, fill=(240, 240, 240), font=font_sub, direction="rtl", language="ar")
     return np.array(img)
 
-# رسم الآية الكاملة أو تقسيمها لجمل أطول لمنع الحركة السريعة المشتتة
+# نص الآية: أكبر حجم ممكن في سطرين، وبمحاذاة وسط
 def create_segment_text_image(text_segment, font_path, width=720, height=1280):
     img = Image.new("RGBA", (width, height), color=(0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    try:
-        font_ayah = ImageFont.truetype(font_path, 46) if font_path else ImageFont.load_default()
-    except Exception:
-        font_ayah = ImageFont.load_default()
+    max_width = width - 110
+    chosen = None
+    for size in (56, 52, 48, 44, 40):
+        font_ayah = _load_font(font_path, size)
+        lines = wrap_ayah_lines(text_segment, font_ayah, width, draw, max_width)
+        if len(lines) <= 2:
+            chosen = (font_ayah, size, lines)
+            break
 
-    words = text_segment.split()
-    lines = []
-    current_line = []
-    
-    for word in words:
-        test_line = " ".join(current_line + [word])
-        bbox = draw.textbbox((0, 0), test_line, font=font_ayah, direction="rtl", language="ar")
-        if (bbox[2] - bbox[0]) < (width - 120):
-            current_line.append(word)
-        else:
-            lines.append(" ".join(current_line))
-            current_line = [word]
-    if current_line:
-        lines.append(" ".join(current_line))
+    if chosen is None:
+        size = 36
+        font_ayah = _load_font(font_path, size)
+        lines = wrap_ayah_lines(text_segment, font_ayah, width, draw, max_width)
+        chosen = (font_ayah, size, lines)
 
-    line_height = 85
-    y_start = (height // 2) - ((len(lines) * line_height) // 2) - 30
-    
+    font_ayah, size, lines = chosen
+    line_height = int(size * 1.85)
+    y_start = int(height * 0.52) - (len(lines) * line_height) // 2
+
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font_ayah, direction="rtl", language="ar")
         w = bbox[2] - bbox[0]
         x = (width - w) // 2
-        
-        # ظل خلف النص لزيادة الوضوح
-        draw.text((x+2, y_start+2), line, fill=(0, 0, 0, 200), font=font_ayah, direction="rtl", language="ar")
-        draw.text((x, y_start), line, fill=(255, 255, 255, 255), font=font_ayah, direction="rtl", language="ar")
+        # حد أسود خفيف ورا النص عشان التباين على أي خلفية
+        draw.text((x, y_start), line, fill=(255, 255, 255, 255), font=font_ayah, direction="rtl", language="ar",
+                  stroke_width=4, stroke_fill=(0, 0, 0, 190))
         y_start += line_height
 
     return np.array(img)
-
-# زيادة عدد الكلمات للجملة الواحدة ليصبح القراءة مريحة
-def split_ayah_text(text, max_words=5):
-    words = text.split()
-    segments = []
-    for i in range(0, len(words), max_words):
-        segments.append(" ".join(words[i:i + max_words]))
-    return segments
 
 def fetch_quran_data():
     history = load_history()
@@ -202,6 +300,10 @@ def fetch_quran_data():
             url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
             res = requests.get(url, timeout=5).json()
             ayahs = res["data"]["ayahs"]
+
+            # القارئ ده مفيش له صوت آية بآية على alquran.cloud: نجرب قارئ تاني
+            if not any(ayah.get("audio") for ayah in ayahs):
+                continue
 
             start = random.randint(0, max(0, len(ayahs) - 3))
             selected = ayahs[start:]
@@ -239,10 +341,10 @@ def build_batch():
         selected_ayahs = []
         urls_to_download = []
         
-        for i, ayah in enumerate(ayahs):
+        for ayah in ayahs:
             if ayah.get("audio"):
                 selected_ayahs.append(ayah)
-                urls_to_download.append((i, ayah["audio"]))
+                urls_to_download.append((len(selected_ayahs) - 1, ayah["audio"]))
             if len(selected_ayahs) >= 15:
                 break
 
@@ -265,7 +367,7 @@ def build_batch():
                     downloaded.append((ayah, file_path, clip))
                     current_duration += clip.duration
 
-                    if current_duration >= EXACT_DURATION:
+                    if current_duration >= MAX_DURATION or len(downloaded) >= 8:
                         break
                 except Exception:
                     success = False
@@ -274,7 +376,7 @@ def build_batch():
                 success = False
                 break
 
-        if success and len(downloaded) > 0 and current_duration >= EXACT_DURATION:
+        if success and len(downloaded) > 0:
             return downloaded, surah_name, reciter_name
 
         for _, f, c in downloaded:
@@ -304,41 +406,64 @@ def generate_video():
     text_clips = []
     accumulated_time = 0.0
 
-    for idx, (ayah, file_path, clip) in enumerate(downloaded):
-        remaining_time = EXACT_DURATION - accumulated_time
-        if remaining_time <= 0:
-            break
+    hook_text = HOOKS[datetime.now().timetuple().tm_yday % len(HOOKS)]
+    hook_font_path = get_hook_font() or font_path
 
-        effective_duration = min(clip.duration, remaining_time)
-        actual_audio_clip = clip.subclipped(0, effective_duration)
-        audio_clips.append(actual_audio_clip)
+    # مقطع متصل من السورة: آية أو أكتر ورا بعض، لحد 45 ثانية، وكل آية تدخل في سطرين
+    chosen = []
+    for i in range(len(downloaded)):
+        start_ayah, start_file, start_clip = downloaded[i]
+        if start_clip.duration > MAX_DURATION or not fits_two_lines(start_ayah['text'], font_path):
+            continue
 
-        # تقسيم إلى جمل أطول بحد أقصى 5 كلمات لتكون مريحة بصرياً
-        segments = split_ayah_text(ayah['text'], max_words=5)
-        seg_duration = effective_duration / len(segments)
+        run = []
+        total = 0.0
+        for next_ayah, next_file, next_clip in downloaded[i:]:
+            if total + next_clip.duration > MAX_DURATION:
+                break
+            if not fits_two_lines(next_ayah['text'], font_path):
+                break
+            run.append((next_ayah, next_clip))
+            total += next_clip.duration
+        chosen = run
+        break
 
-        for seg in segments:
-            seg_img = create_segment_text_image(seg, font_path)
-            seg_clip = ImageClip(seg_img).with_duration(seg_duration)
-            
-            if seg_duration > 0.3:
-                seg_clip = seg_clip.with_effects([
-                    vfx.FadeIn(0.12),
-                    vfx.FadeOut(0.12)
-                ])
-            text_clips.append(seg_clip)
+    if not chosen:
+        # مفيش مقطع مناسب: نقفل على أقصر آية كاملة
+        ayah, file_path, clip = min(downloaded, key=lambda item: item[2].duration)
+        chosen.append((ayah, clip))
 
-        accumulated_time += effective_duration
+    for ayah, clip in chosen:
+        # نص الآية يظهر بمدة صوت نفس الآية بالظبط
+        audio_clips.append(clip.subclipped(0, clip.duration))
+        ayah_img = create_segment_text_image(ayah['text'], font_path)
+        ayah_clip = ImageClip(ayah_img).with_duration(clip.duration)
 
-    full_audio = concatenate_audioclips(audio_clips).subclipped(0, EXACT_DURATION)
+        if clip.duration > 0.3:
+            ayah_clip = ayah_clip.with_effects([
+                vfx.FadeIn(0.12),
+                vfx.FadeOut(0.12)
+            ])
+        text_clips.append(ayah_clip)
+        accumulated_time += clip.duration
+
+    print(f"🪝 الهوك: {hook_text}")
+    print("📖 الآيات: " + ", ".join(str(a.get("numberInSurah", "?")) for a, _ in chosen))
+
+    full_audio = concatenate_audioclips(audio_clips)
 
     nature_img = fetch_nature_background()
     print("🖼️ خلفية طبيعية من Pexels" if nature_img is not None else "🖼️ خلفية ثابتة (Pexels مش متاح)")
     static_info_img = create_static_info_image(surah_name, reciter_name, font_path, base_image=nature_img)
-    background_clip = ImageClip(static_info_img).with_duration(EXACT_DURATION)
+    background_clip = ImageClip(static_info_img).with_duration(accumulated_time)
 
-    concat_texts = concatenate_videoclips(text_clips, method="compose").subclipped(0, EXACT_DURATION)
-    final_video = CompositeVideoClip([background_clip, concat_texts]).with_duration(EXACT_DURATION).with_audio(full_audio)
+    concat_texts = concatenate_videoclips(text_clips, method="compose")
+
+    # الهوك أكبر عنصر في أول ثانيتين وبعدين يختفي
+    hook_img = create_hook_image(hook_text, hook_font_path)
+    hook_clip = ImageClip(hook_img).with_duration(min(HOOK_SECONDS, accumulated_time)).with_effects([vfx.FadeOut(0.35)])
+
+    final_video = CompositeVideoClip([background_clip, concat_texts, hook_clip]).with_duration(accumulated_time).with_audio(full_audio)
 
     output_path = "quran_video.mp4"
     
