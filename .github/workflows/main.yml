@@ -24,6 +24,14 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y ffmpeg fonts-dejavu fonts-noto-core libraqm-dev libharfbuzz-dev libfribidi-dev
 
+    - name: Restore Video History
+      uses: actions/cache@v4
+      with:
+        path: history.txt
+        key: quran-history-${{ github.run_id }}
+        restore-keys: |
+          quran-history-
+
     - name: Install Python Dependencies
       run: |
         python -m pip install --upgrade pip
