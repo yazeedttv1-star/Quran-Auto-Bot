@@ -27,7 +27,9 @@ jobs:
     - name: Restore Video History
       uses: actions/cache@v4
       with:
-        path: history.txt
+        path: |
+          history.txt
+          last_post.txt
         key: quran-history-${{ github.run_id }}
         restore-keys: |
           quran-history-
