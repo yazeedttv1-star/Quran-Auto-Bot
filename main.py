@@ -285,11 +285,6 @@ def create_static_info_image(surah_name, reciter_name, font_path, width=720, hei
     except Exception:
         font_sub = font_user = font_cta = ImageFont.load_default()
 
-    # 1. اليوزر في الأعلى
-    bbox_user = draw.textbbox((0, 0), TIKTOK_USERNAME, font=font_user)
-    w_user = bbox_user[2] - bbox_user[0]
-    draw.text(((width - w_user) // 2, 100), TIKTOK_USERNAME, fill=(200, 200, 200), font=font_user)
-
     # 2. نص تحفيزي للتفاعل (يزود الإعجابات والمشاركات تلقائياً)
     cta_text = "✨ شارك تؤجر | اكتب اسم سورتك المفضلة"
     bbox_cta = draw.textbbox((0, 0), cta_text, font=font_cta, direction="rtl", language="ar")
