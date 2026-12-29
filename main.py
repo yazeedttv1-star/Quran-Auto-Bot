@@ -2,11 +2,15 @@ import gc
 import io
 import os
 import random
+import sys
+import time
+import traceback
 import requests
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 # استيرادات MoviePy 2.x
 from moviepy import AudioFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips, concatenate_audioclips
@@ -17,6 +21,8 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY")
 HISTORY_FILE = "history.txt"
+LAST_POST_FILE = "last_post.txt"
+CAIRO_TZ = ZoneInfo("Africa/Cairo")
 
 # 1. مدة الفيديو = مدة التلاوة بالظبط، من غير قطع في نص آية
 HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
@@ -57,6 +63,20 @@ def load_history():
 def save_history(entry):
     with open(HISTORY_FILE, "a", encoding="utf-8") as f:
         f.write(f"{entry}\n")
+
+# تاريخ القاهرة لآخر بوست ناجح، عشان مايتكررش البوست لو الجوب اشتغل مرتين في نفس اليوم
+def cairo_today():
+    return datetime.now(CAIRO_TZ).strftime("%Y-%m-%d")
+
+def read_last_post_date():
+    if os.path.exists(LAST_POST_FILE):
+        with open(LAST_POST_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return ""
+
+def write_last_post_date(day):
+    with open(LAST_POST_FILE, "w", encoding="utf-8") as f:
+        f.write(day + "\n")
 
 def get_font():
     font_path = "UthmanicHafs.ttf"
@@ -515,27 +535,76 @@ def generate_video():
     return output_path, caption
 
 def send_to_telegram(video_path, caption):
-    if TELEGRAM_TOKEN and TELEGRAM_CHAT_ID:
-        if os.path.exists(video_path) and os.path.getsize(video_path) > 0:
-            url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendVideo"
-            with open(video_path, "rb") as video_file:
-                res = requests.post(
-                    url,
-                    files={"video": video_file},
-                    data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption},
-                    timeout=120,
-                )
-            try:
-                ok = res.json().get("ok")
-            except Exception:
-                ok = None
-            print(f"📤 تيليجرام: {'تم الإرسال' if ok else 'فشل'} ({res.status_code})")
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        raise RuntimeError("TELEGRAM_TOKEN أو TELEGRAM_CHAT_ID مش موجودين في سيكرتس الريبو")
+
+    if not os.path.exists(video_path) or os.path.getsize(video_path) == 0:
+        raise RuntimeError(f"ملف الفيديو مش موجود أو فاضي: {video_path}")
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendVideo"
+    max_attempts = 4
+    last_error = ""
+
+    for attempt in range(1, max_attempts + 1):
+        with open(video_path, "rb") as video_file:
+            res = requests.post(
+                url,
+                files={"video": video_file},
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption},
+                timeout=300,
+            )
+
+        try:
+            payload = res.json()
+        except Exception:
+            payload = {}
+
+        if res.status_code == 200 and payload.get("ok"):
+            message_id = (payload.get("result") or {}).get("message_id")
+            print(f"📤 تيليجرام: تم الإرسال | message_id={message_id}")
+            return message_id
+
+        # 429: تيليجرام بيقول استنى قد إيه، نستنى ونعيد المحاولة
+        if res.status_code == 429:
+            retry_after = (payload.get("parameters") or {}).get("retry_after") or 30
+            last_error = f"تيليجرام 429 Too Many Requests (retry_after={retry_after}s) - محاولة {attempt}/{max_attempts}"
+            print(f"⏳ {last_error}")
+            if attempt < max_attempts:
+                time.sleep(int(retry_after) + 2)
+                continue
+            raise RuntimeError(last_error)
+
+        last_error = (
+            f"تيليجرام رفض الإرسال ({res.status_code}): "
+            f"{payload.get('description') or res.text[:300]}"
+        )
+        print(f"❌ {last_error}")
+
+        # أخطاء السيرفر مؤقتة: نجرب تاني بعد شوية
+        if attempt < max_attempts and res.status_code >= 500:
+            time.sleep(5 * attempt)
+            continue
+        raise RuntimeError(last_error)
+
+    raise RuntimeError(last_error or "فشل إرسال الفيديو لتيليجرام")
+
 
 if __name__ == "__main__":
     try:
+        today = cairo_today()
+        last_post = read_last_post_date()
+        if last_post == today:
+            print(f"⏭️ فيه فيديو اتبعت النهاردة ({today}) - مفيش إرسال تاني عشان مفيش بوست مكرر.")
+            sys.exit(0)
+
         print("🚀 بدء إنشاء فيديو متوافق ومحسّن للانتشار على تيك توك...")
         output_video, caption_text = generate_video()
         print(f"✅ تم الإنشاء والتصدير بنجاح: {output_video}")
-        send_to_telegram(output_video, caption_text)
+
+        message_id = send_to_telegram(output_video, caption_text)
+        write_last_post_date(today)
+        print(f"✅ خلصت بنجاح: فيديو النهاردة ({today}) اتبعت | message_id={message_id}")
     except Exception as err:
+        traceback.print_exc()
         print(f"❌ حدث خطأ أثناء التشغيل: {err}")
+        sys.exit(1)
