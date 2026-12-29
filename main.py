@@ -54,6 +54,9 @@ RECITERS = [
 # السور دي بتنزل كاملة بدل 3 آيات (من الضحى 93 لحد الناس 114)
 SURAHS = list(range(93, 115))
 
+# قارئ واحد مثبّت — تجميد بارامترات الفيديو لاختبار السطر (٣٠ ديسمبر ٢٠٢٦)
+FIXED_RECITER_ID = "ar.mahermuaiqly"
+
 def load_history():
     if os.path.exists(HISTORY_FILE):
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
@@ -353,14 +356,13 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
 
 def fetch_quran_data():
     used = set(load_history())
+    # تجميد بارامترات الفيديو (٣٠ ديسمبر ٢٠٢٦): سور ٩٣–١١٤ بس، السورة كاملة، قارئ واحد.
+    # لو كل السور القصيرة اتستخدمت، نبدأ الدورة من الأول بدل ما نقع على الـfallback.
+    candidates = [s for s in SURAHS if str(s) not in used] or list(SURAHS)
+    reciter = next((r for r in RECITERS if r["id"] == FIXED_RECITER_ID), RECITERS[0])
 
     for _ in range(30):
-        surah = random.randint(1, 114)
-        if str(surah) in used:
-            continue
-
-        # قارئ جديد كل محاولة، عشان لو قارئ مش له صوت نجرب غيره
-        reciter = random.choice(RECITERS)
+        surah = random.choice(candidates)
         try:
             url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
             res = requests.get(url, timeout=10).json()
@@ -370,13 +372,8 @@ def fetch_quran_data():
             if not any(ayah.get("audio") for ayah in ayahs):
                 continue
 
-            if surah in SURAHS:
-                # السورة من السور القصيرة: ننزل السورة كلها من أولها لآخرها
-                selected = ayahs
-            else:
-                # أي سورة تانية: 3 آيات متتالية من مكان عشوائي
-                start = random.randint(0, max(0, len(ayahs) - 3))
-                selected = ayahs[start:start + 3]
+            # السورة كاملة دايمًا: الفيديوهات كلها من السور القصيرة
+            selected = ayahs
 
             save_history(str(surah))
             print(f"📖 السورة: {res['data']['name']} ({surah}) | القارئ: {reciter['name']} | "
@@ -385,11 +382,10 @@ def fetch_quran_data():
         except Exception:
             continue
 
-    fallback_ayahs = [
-        {"text": "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", "audio": "https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3"},
-        {"text": "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ", "audio": "https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3"},
-    ]
-    return fallback_ayahs, "الفاتحة", RECITERS[0]["name"]
+    # مش المفروض نوصل هنا: البارامترات مجمّدة (سور ٩٣–١١٤، السورة كاملة، قارئ واحد).
+    # النشر من هنا بيكسر التجميد، فبنفشل الجوب بدل ما ننشر فيديو مش مجمّد بصمت.
+    print("⚠️ fallback: مش مجمّد — مفيش سورة قصيرة بصوت القارئ المثبّت بعد ٣٠ محاولة", flush=True)
+    sys.exit(1)
 
 def download_single_audio(args):
     index, url = args
