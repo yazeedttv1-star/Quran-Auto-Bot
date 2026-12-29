@@ -64,19 +64,37 @@ def save_history(entry):
     with open(HISTORY_FILE, "a", encoding="utf-8") as f:
         f.write(f"{entry}\n")
 
-# تاريخ القاهرة لآخر بوست ناجح، عشان مايتكررش البوست لو الجوب اشتغل مرتين في نفس اليوم
+# حراسة التكرار: مفتاح البوست = تاريخ القاهرة + السلوت (صباحي/مسائي)،
+# عشان كل سلوت يبعت مرة واحدة بس في اليوم، والرنات اليدوية تبعت عادي.
+SLOT_CRONS = {
+    "5 4 * * *": "morning",   # 06:05 القاهرة
+    "5 18 * * *": "evening",  # 20:05 القاهرة
+}
+
 def cairo_today():
     return datetime.now(CAIRO_TZ).strftime("%Y-%m-%d")
 
-def read_last_post_date():
+def current_slot():
+    """السلوت من الـcron اللي شغّل الرن (مضبوط حتى لو GitHub أخّر الرن ساعات)، وإلا من الساعة."""
+    cron = os.getenv("RUN_SCHEDULE", "").strip()
+    if cron:
+        return SLOT_CRONS.get(cron, "cron-" + cron.replace(" ", "_"))
+    if os.getenv("RUN_EVENT_NAME", "").strip() == "workflow_dispatch":
+        return ""  # رن يدوي: يبعت عادي من غير حراسة
+    return "morning" if datetime.now(CAIRO_TZ).hour < 12 else "evening"
+
+def read_posted_keys():
     if os.path.exists(LAST_POST_FILE):
         with open(LAST_POST_FILE, "r", encoding="utf-8") as f:
-            return f.read().strip()
-    return ""
+            return [line.strip() for line in f if line.strip()]
+    return []
 
-def write_last_post_date(day):
+def write_posted_key(key):
+    keys = read_posted_keys()
+    keys.append(key)
+    keys = keys[-20:]
     with open(LAST_POST_FILE, "w", encoding="utf-8") as f:
-        f.write(day + "\n")
+        f.write("\n".join(keys) + "\n")
 
 def get_font():
     font_path = "UthmanicHafs.ttf"
@@ -592,9 +610,11 @@ def send_to_telegram(video_path, caption):
 if __name__ == "__main__":
     try:
         today = cairo_today()
-        last_post = read_last_post_date()
-        if last_post == today:
-            print(f"⏭️ فيه فيديو اتبعت النهاردة ({today}) - مفيش إرسال تاني عشان مفيش بوست مكرر.")
+        slot = current_slot()
+        key = f"{today}:{slot}" if slot else ""
+
+        if key and key in read_posted_keys():
+            print(f"⏭️ سلوت {slot} النهاردة ({today}) اتبعت قبل كده - مفيش إرسال تاني.")
             sys.exit(0)
 
         print("🚀 بدء إنشاء فيديو متوافق ومحسّن للانتشار على تيك توك...")
@@ -602,8 +622,9 @@ if __name__ == "__main__":
         print(f"✅ تم الإنشاء والتصدير بنجاح: {output_video}")
 
         message_id = send_to_telegram(output_video, caption_text)
-        write_last_post_date(today)
-        print(f"✅ خلصت بنجاح: فيديو النهاردة ({today}) اتبعت | message_id={message_id}")
+        if key:
+            write_posted_key(key)
+        print(f"✅ خلصت بنجاح: فيديو النهاردة ({today}) سلوت {slot or 'يدوي'} اتبعت | message_id={message_id}")
     except Exception as err:
         traceback.print_exc()
         print(f"❌ حدث خطأ أثناء التشغيل: {err}")
