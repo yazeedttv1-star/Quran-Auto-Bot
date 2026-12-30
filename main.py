@@ -26,6 +26,8 @@ CAIRO_TZ = ZoneInfo("Africa/Cairo")
 
 # 1. مدة الفيديو = مدة التلاوة بالظبط، من غير قطع في نص آية
 HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
+FOLLOW_SECONDS = 2.0  # سطر المتابعة في آخر ثانيتين
+FOLLOW_TEXT = "تابعنا — فيديو جديد كل يوم"
 
 # هوكات قصيرة بتتبدل كل يوم، من غير أي وعد أو معلومة دينية
 HOOKS = [
@@ -313,6 +315,30 @@ def create_static_info_image(surah_name, reciter_name, font_path, width=720, hei
     draw.text((x_info, y_position), info_text, fill=(240, 240, 240), font=font_sub, direction="rtl", language="ar")
     return np.array(img)
 
+def create_follow_image(text, font_path, width=720, height=1280):
+    """سطر متابعة صغير في آخر الفيديو — ذهبي بحد أسود، تحت الآية وفوق كارت السورة."""
+    img = Image.new("RGBA", (width, height), color=(0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    size = 34
+    font = _load_font(font_path, size)
+    bbox = draw.textbbox((0, 0), text, font=font, direction="rtl", language="ar")
+    w = bbox[2] - bbox[0]
+    while w > width - 120 and size > 24:
+        size -= 2
+        font = _load_font(font_path, size)
+        bbox = draw.textbbox((0, 0), text, font=font, direction="rtl", language="ar")
+        w = bbox[2] - bbox[0]
+
+    x = (width - w) // 2
+    y = height - 300
+    draw.text((x, y + 2), text, fill=(0, 0, 0, 150), font=font, direction="rtl", language="ar",
+              stroke_width=3, stroke_fill=(0, 0, 0, 150))
+    draw.text((x, y), text, fill=(247, 213, 123, 255), font=font, direction="rtl", language="ar",
+              stroke_width=3, stroke_fill=(0, 0, 0, 255))
+    return np.array(img)
+
+
 # نص الآية: أكبر حجم ممكن في سطرين، وبمحاذاة وسط
 def create_segment_text_image(text_segment, font_path, width=720, height=1280):
     img = Image.new("RGBA", (width, height), color=(0, 0, 0, 0))
@@ -526,7 +552,15 @@ def generate_video():
     hook_img = create_hook_image(hook_text, hook_font_path)
     hook_clip = ImageClip(hook_img).with_duration(min(HOOK_SECONDS, accumulated_time)).with_effects([vfx.FadeOut(0.35)])
 
-    final_video = CompositeVideoClip([background_clip, concat_texts, hook_clip]).with_duration(accumulated_time).with_audio(full_audio)
+    # سطر المتابعة: بيظهر في آخر ثانيتين ويفضل لحد آخر فريم
+    follow_dur = min(FOLLOW_SECONDS, max(0.0, accumulated_time - 0.5))
+    follow_img = create_follow_image(FOLLOW_TEXT, info_font_path or hook_font_path or font_path)
+    follow_clip = (ImageClip(follow_img)
+                   .with_start(max(0.0, accumulated_time - follow_dur))
+                   .with_duration(follow_dur)
+                   .with_effects([vfx.FadeIn(0.25)]))
+
+    final_video = CompositeVideoClip([background_clip, concat_texts, follow_clip, hook_clip]).with_duration(accumulated_time).with_audio(full_audio)
 
     output_path = "quran_video.mp4"
     
