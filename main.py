@@ -29,16 +29,14 @@ HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
 FOLLOW_SECONDS = 2.0  # سطر المتابعة في آخر ثانيتين
 FOLLOW_TEXT = "تابعنا — فيديو جديد كل يوم"
 
-# هوكات قصيرة بتتبدل كل يوم، من غير أي وعد أو معلومة دينية
-HOOKS = [
-    "لو حاسس إنك مش قادر، الآية دي ليك",
-    "آية تريح قلبك لو تعبان",
-    "قبل ما تنام، اسمع الآية دي",
-    "خد نفس عميق واسمع الآية دي",
-    "الآية دي جت في وقتها",
-    "اقراها مرة كمان، هتحس بيها",
-    "استنى ثانيتين بس واسمع",
-    "حاجة صغيرة هتفرق في يومك",
+# أسئلة قصيرة بتتبدل كل يوم، بتظهر فوق الآية في أول ثانيتين (من غير أي وعد أو معلومة دينية)
+QUESTIONS = [
+    "إيه اللي محتاج تسمعه النهاردة؟",
+    "إيه اللي واقف في قلبك دلوقتي؟",
+    "إيه اللي نفسك تسمعه من ربنا؟",
+    "فين محتاج طمأنينة النهاردة؟",
+    "إيه اللي شايله لوحدك؟",
+    "إيه أكتر حاجة محتاج تسمعها؟",
 ]
 TIKTOK_USERNAME = "@a.m_4.4"
 
@@ -74,6 +72,7 @@ def save_history(entry):
 SLOT_CRONS = {
     "5 4 * * *": "morning",   # 06:05 القاهرة
     "5 18 * * *": "evening",  # 20:05 القاهرة
+    "5 6 1 1 *": "morning",   # ١ يناير ٠٨:٠٥ القاهرة (الكهف بدل رن ٧)
 }
 
 def cairo_today():
@@ -262,12 +261,24 @@ def create_hook_image(hook_text, hook_font_path, width=720, height=1280):
     line_height = int(size * 1.5)
     y = int(height * 0.30) - (len(lines) * line_height) // 2
 
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    yy = y
+    for line in lines:
+        bbox = sdraw.textbbox((0, 0), line, font=font, direction="rtl", language="ar")
+        x = (width - (bbox[2] - bbox[0])) // 2
+        sdraw.text((x, yy + 5), line, fill=(0, 0, 0, 160), font=font, direction="rtl", language="ar",
+                   stroke_width=4, stroke_fill=(0, 0, 0, 160))
+        yy += line_height
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(5)))
+    draw = ImageDraw.Draw(img)
+
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font, direction="rtl", language="ar")
         w = bbox[2] - bbox[0]
         x = (width - w) // 2
-        draw.text((x, y), line, fill=(255, 255, 255, 255), font=font, direction="rtl", language="ar",
-                  stroke_width=5, stroke_fill=(0, 0, 0, 205))
+        draw.text((x, y), line, fill=(247, 213, 123, 255), font=font, direction="rtl", language="ar",
+                  stroke_width=4, stroke_fill=(0, 0, 0, 255))
         y += line_height
 
     return np.array(img)
@@ -396,7 +407,7 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
 
     return np.array(img)
 
-def fetch_quran_data():
+def fetch_quran_data(surah=None, start_ayah=None, end_ayah=None):
     used = set(load_history())
     # تجميد بارامترات الفيديو (٣٠ ديسمبر ٢٠٢٦): سور ٩٣–١١٤ بس، السورة كاملة، قارئ واحد.
     # لو كل السور القصيرة اتستخدمت، نبدأ الدورة من الأول بدل ما نقع على الـfallback.
@@ -404,7 +415,8 @@ def fetch_quran_data():
     reciter = next((r for r in RECITERS if r["id"] == FIXED_RECITER_ID), RECITERS[0])
 
     for _ in range(30):
-        surah = random.choice(candidates)
+        if surah is None:
+            surah = random.choice(candidates)
         try:
             url = f"https://api.alquran.cloud/v1/surah/{surah}/{reciter['id']}"
             res = requests.get(url, timeout=10).json()
@@ -414,8 +426,13 @@ def fetch_quran_data():
             if not any(ayah.get("audio") for ayah in ayahs):
                 continue
 
-            # السورة كاملة دايمًا: الفيديوهات كلها من السور القصيرة
-            selected = ayahs
+            # نطاق آيات محدد (رن يدوي) وإلا السورة كاملة
+            if start_ayah or end_ayah:
+                s = max(1, int(start_ayah or 1))
+                e = min(len(ayahs), int(end_ayah or len(ayahs)))
+                selected = ayahs[s - 1:e]
+            else:
+                selected = ayahs
 
             save_history(str(surah))
             print(f"📖 السورة: {res['data']['name']} ({surah}) | القارئ: {reciter['name']} | "
@@ -442,9 +459,9 @@ def download_single_audio(args):
         pass
     return index, None
 
-def build_batch():
+def build_batch(surah=None, start_ayah=None, end_ayah=None):
     for _ in range(10):
-        ayahs, surah_name, reciter_name = fetch_quran_data()
+        ayahs, surah_name, reciter_name = fetch_quran_data(surah, start_ayah, end_ayah)
         
         selected_ayahs = []
         urls_to_download = []
@@ -506,16 +523,16 @@ def generate_tiktok_script(surah_name, reciter_name):
         f"#قران #تلاوة_خاشعة #قران_كريم #foryou #fyp #القران_الكريم"
     )
 
-def generate_video():
+def generate_video(surah=None, start_ayah=None, end_ayah=None):
     font_path = get_font()
-    downloaded, surah_name, reciter_name = build_batch()
+    downloaded, surah_name, reciter_name = build_batch(surah, start_ayah, end_ayah)
     surah_name = clean_surah_name(surah_name)
 
     audio_clips = []
     text_clips = []
     accumulated_time = 0.0
 
-    hook_text = HOOKS[datetime.now().timetuple().tm_yday % len(HOOKS)]
+    hook_text = QUESTIONS[datetime.now().timetuple().tm_yday % len(QUESTIONS)]
     hook_font_path = get_hook_font() or font_path
 
     # المقطع اللي اتحدد في fetch_quran_data: سورة كاملة أو 3 آيات متتالية
@@ -650,6 +667,22 @@ def send_to_telegram(video_path, caption):
 
 if __name__ == "__main__":
     try:
+        # رن يدوي بسورة وآيات محددة: --surah 18 --start-ayah 1 --end-ayah 10 أو متغيرات بيئة
+        def _arg(name, env):
+            for i, a in enumerate(sys.argv):
+                if a == "--" + name and i + 1 < len(sys.argv):
+                    return sys.argv[i + 1]
+                if a.startswith("--" + name + "="):
+                    return a.split("=", 1)[1]
+            v = os.getenv(env, "").strip()
+            return v or None
+
+        fixed_surah = _arg("surah", "SURAH")
+        fixed_start = _arg("start-ayah", "START_AYAH")
+        fixed_end = _arg("end-ayah", "END_AYAH")
+        if fixed_surah:
+            print(f"🎯 رن بسورة محددة: {fixed_surah} | آيات {fixed_start or 'من الأول'} → {fixed_end or 'لآخر السورة'}")
+
         today = cairo_today()
         slot = current_slot()
         key = f"{today}:{slot}" if slot else ""
@@ -659,7 +692,7 @@ if __name__ == "__main__":
             sys.exit(0)
 
         print("🚀 بدء إنشاء فيديو متوافق ومحسّن للانتشار على تيك توك...")
-        output_video, caption_text = generate_video()
+        output_video, caption_text = generate_video(fixed_surah, fixed_start, fixed_end)
         print(f"✅ تم الإنشاء والتصدير بنجاح: {output_video}")
 
         message_id = send_to_telegram(output_video, caption_text)
