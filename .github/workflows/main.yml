@@ -2,56 +2,89 @@ name: Daily Quran Video Bot
 
 on:
   schedule:
-    - cron: '5 4 * * *'    # 06:00 القاهرة
-    - cron: '5 18 * * *'   # 20:00 القاهرة
+    - cron: '5 4 * * *'   # 06:05 القاهرة
+    - cron: '5 18 * * *'  # 20:05 القاهرة
+    - cron: '5 6 1 1 *'   # ١ يناير ٠٨:٠٥ القاهرة — الكهف بدل رن ٧ الصبح
   workflow_dispatch:
+    inputs:
+      surah:
+        description: 'رقم السورة (فاضي = عشوائي)'
+        required: false
+      start_ayah:
+        description: 'من آية'
+        required: false
+      end_ayah:
+        description: 'لآية'
+        required: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.10'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
 
-    - name: Install FFmpeg and System Fonts
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y ffmpeg fonts-dejavu fonts-noto-core libraqm-dev libharfbuzz-dev libfribidi-dev
+      - name: Install FFmpeg and System Fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu fonts-noto-core libraqm-dev libharfbuzz-dev libfribidi-dev
 
-    - name: Restore Video History
-      uses: actions/cache@v4
-      with:
-        path: |
-          history.txt
-          last_post.txt
-        key: quran-history-${{ github.run_id }}
-        restore-keys: |
-          quran-history-
+      - name: Restore Video History
+        uses: actions/cache@v4
+        with:
+          path: |
+            history.txt
+            last_post.txt
+          key: quran-history-${{ github.run_id }}
+          restore-keys: |
+            quran-history-
 
-    - name: Install Python Dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install pillow "moviepy>=2.0.0" requests numpy urllib3
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pillow "moviepy>=2.0.0" requests numpy urllib3
 
-    - name: Run Script
-      env:
-        PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-        TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        RUN_EVENT_NAME: ${{ github.event_name }}
-        RUN_SCHEDULE: ${{ github.event.schedule }}
-      run: python main.py
+      - name: Run Script
+        if: github.event.schedule != '5 6 1 1 *'
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_EVENT_NAME: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          SURAH: ${{ inputs.surah }}
+          START_AYAH: ${{ inputs.start_ayah }}
+          END_AYAH: ${{ inputs.end_ayah }}
+        run: |
+          if [ "$RUN_EVENT_NAME" = "schedule" ] && [ "$RUN_SCHEDULE" = "5 4 * * *" ] && [ "$(TZ=Africa/Cairo date +%m-%d)" = "01-01" ]; then
+            echo "⏭️ ١ يناير: مفيش رن ٧ الصبح — الكهف هينزل ٩ الصبح من الـcron بتاع ٠٨:٠٥."
+            exit 0
+          fi
+          python main.py
 
-    - name: Upload Video (verification runs)
-      if: github.event_name != 'schedule'
-      uses: actions/upload-artifact@v4
-      with:
-        name: quran-video
-        path: quran_video.mp4
-        retention-days: 7
+      - name: Run Script (1 Jan — Al-Kahf 1-10)
+        if: github.event.schedule == '5 6 1 1 *'
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_EVENT_NAME: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          SURAH: '18'
+          START_AYAH: '1'
+          END_AYAH: '10'
+        run: python main.py
+
+      - name: Upload Video (verification runs)
+        if: github.event_name != 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quran-video
+          path: quran_video.mp4
+          retention-days: 7
