@@ -7,7 +7,7 @@ import time
 import traceback
 import requests
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -320,7 +320,7 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
 
     max_width = width - 110
     chosen = None
-    for size in (56, 52, 48, 44, 40):
+    for size in (64, 60, 56, 52, 48, 44):
         font_ayah = _load_font(font_path, size)
         lines = wrap_ayah_lines(text_segment, font_ayah, width, draw, max_width)
         if len(lines) <= 2:
@@ -343,14 +343,30 @@ def create_segment_text_image(text_segment, font_path, width=720, height=1280):
         lines = wrap_ayah_lines(text_segment, font_ayah, width, draw, max_width)
     y_start = int(height * 0.52) - (len(lines) * line_height) // 2
 
+    # حد أسود رفيع معتم (مش شفاف) + ظل ناعم: الحد الشفاف السميك كان بياكل الأبيض
+    # فالنص كان بيبان غامق بعد ضغط تيك توك.
+    stroke_w = max(3, round(size * 0.05))
+
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    y = y_start
+    for line in lines:
+        bbox = sdraw.textbbox((0, 0), line, font=font_ayah, direction="rtl", language="ar")
+        x = (width - (bbox[2] - bbox[0])) // 2
+        sdraw.text((x, y + 6), line, fill=(0, 0, 0, 165), font=font_ayah, direction="rtl", language="ar",
+                   stroke_width=stroke_w, stroke_fill=(0, 0, 0, 165))
+        y += line_height
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(6)))
+    draw = ImageDraw.Draw(img)
+
+    y = y_start
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font_ayah, direction="rtl", language="ar")
         w = bbox[2] - bbox[0]
         x = (width - w) // 2
-        # حد أسود خفيف ورا النص عشان التباين على أي خلفية
-        draw.text((x, y_start), line, fill=(255, 255, 255, 255), font=font_ayah, direction="rtl", language="ar",
-                  stroke_width=4, stroke_fill=(0, 0, 0, 190))
-        y_start += line_height
+        draw.text((x, y), line, fill=(255, 255, 255, 255), font=font_ayah, direction="rtl", language="ar",
+                  stroke_width=stroke_w, stroke_fill=(0, 0, 0, 255))
+        y += line_height
 
     return np.array(img)
 
