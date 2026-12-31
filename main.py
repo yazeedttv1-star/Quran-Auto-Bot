@@ -26,17 +26,23 @@ CAIRO_TZ = ZoneInfo("Africa/Cairo")
 
 # 1. مدة الفيديو = مدة التلاوة بالظبط، من غير قطع في نص آية
 HOOK_SECONDS = 2.0    # الهوك في أول ثانيتين
-FOLLOW_SECONDS = 2.0  # سطر المتابعة في آخر ثانيتين
-FOLLOW_TEXT = "تابعنا — فيديو جديد كل يوم"
+FOLLOW_SECONDS = 2.0  # سؤال في آخر ثانيتين
+# سؤال واحد بس في اليوم، بيتغيّر كل يوم بالترتيب — بدل دعوة المتابعة
+FOLLOW_QUESTIONS = [
+    "اكتب السورة اللي عايزها بكرة",
+    "اكتب الآية اللي لمستك",
+    "اكتب اسم اللي محتاج دعوة",
+]
+FOLLOW_TEXT = FOLLOW_QUESTIONS[datetime.now(CAIRO_TZ).timetuple().tm_yday % len(FOLLOW_QUESTIONS)]
 
 # أسئلة قصيرة بتتبدل كل يوم، بتظهر فوق الآية في أول ثانيتين (من غير أي وعد أو معلومة دينية)
 QUESTIONS = [
-    "إيه اللي محتاج تسمعه النهاردة؟",
-    "إيه اللي واقف في قلبك دلوقتي؟",
-    "إيه اللي نفسك تسمعه من ربنا؟",
-    "فين محتاج طمأنينة النهاردة؟",
+    "إيه اللي واقف في قلبك؟",
+    "محتاج طمأنينة في إيه؟",
     "إيه اللي شايله لوحدك؟",
-    "إيه أكتر حاجة محتاج تسمعها؟",
+    "إيه أكتر حاجة محتاجها؟",
+    "إيه اللي نفسك تسمعه؟",
+    "محتاج تسمع إيه دلوقتي؟",
 ]
 TIKTOK_USERNAME = "@a.m_4.4"
 
@@ -331,11 +337,11 @@ def create_follow_image(text, font_path, width=720, height=1280):
     img = Image.new("RGBA", (width, height), color=(0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    size = 34
+    size = 42
     font = _load_font(font_path, size)
     bbox = draw.textbbox((0, 0), text, font=font, direction="rtl", language="ar")
     w = bbox[2] - bbox[0]
-    while w > width - 120 and size > 24:
+    while w > width - 120 and size > 26:
         size -= 2
         font = _load_font(font_path, size)
         bbox = draw.textbbox((0, 0), text, font=font, direction="rtl", language="ar")
